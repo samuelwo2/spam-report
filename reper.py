@@ -9,6 +9,8 @@ from sys import argv
 from re import search
 from colorama import Fore
 import asyncio, argparse
+import sys
+
 argument_parser = argparse.ArgumentParser(description='A tool for reporting telegram channels by t.me/mr3rf1', add_help=False)
 argument_parser.add_argument('-an', '--add-number', help='Add a new account')
 argument_parser.add_argument('-r', '--run', help='To get count and run', type=int)
@@ -17,13 +19,18 @@ argument_parser.add_argument('-m', '--mode', help='set reason of reports', choic
 argument_parser.add_argument('-re', '--reasons', help='shows list of reasons', action='store_true')
 argument_parser.add_argument('-h', '--help', action='store_true')
 command_line_args = argument_parser.parse_args()
+
 try:
     mkdir('sessions')
-except: pass
+except: 
+    pass
+
 session_files = listdir('sessions')
 session_files.sort()
-api_id = 25148883
-api_hash = 'abc30c3b47a075ec9a0854b3015ef210'
+# Cập nhật API credentials - người dùng cần thay thế bằng của họ
+api_id = 39956261  # Thay bằng api_id của bạn
+api_hash = '500306d34ffe358758a7cc6758b14d5d'  # Thay bằng api_hash của bạn
+
 if command_line_args.help:
     print(f'''Help:
   -an {Fore.LIGHTBLUE_EX}NUMBER{Fore.RESET}, --add-number {Fore.LIGHTBLUE_EX}NUMBER{Fore.RESET} ~> {Fore.YELLOW}add account to script{Fore.RESET}
@@ -44,34 +51,47 @@ elif command_line_args.reasons:
     {Fore.YELLOW}*{Fore.RESET} child_abuse
     {Fore.YELLOW}*{Fore.RESET} pornography
     {Fore.YELLOW}*{Fore.RESET} geoirrelevant''')
-elif command_line_args.add_number != None:
+elif command_line_args.add_number is not None:
     phone_number = command_line_args.add_number
-    if session_files != []:
-        account_numbers = [int(search('Ac(\d+)\.session', session_file).group(1)) for session_file in session_files]
-        account_numbers.sort()
-        last_account_number = int(search('Ac(\d+)\.session', session_files[-1]).group(1))
-        telegram_client = TelegramClient(f'sessions/Ac{account_numbers[-1]+1}', api_id, api_hash)
+    
+    async def add_account_async():
+        if session_files:
+            # Sửa raw string cho regex
+            account_numbers = [int(search(r'Ac(\d+)\.session', session_file).group(1)) for session_file in session_files]
+            account_numbers.sort()
+            last_account_number = int(search(r'Ac(\d+)\.session', session_files[-1]).group(1))
+            new_account_num = account_numbers[-1] + 1
+            session_path = f'sessions/Ac{new_account_num}'
+        else:
+            session_path = 'sessions/Ac1'
+        
+        telegram_client = TelegramClient(session_path, api_id, api_hash)
+        
         try:
-            telegram_client.start(phone_number)
-            print(f' [{Fore.GREEN}✅{Fore.RESET}] Your account added succesfully :D')
-            exit(0)
+            await telegram_client.start(phone_number)
+            print(f' [{Fore.GREEN}✅{Fore.RESET}] Your account added successfully :D')
+            return True
         except PhoneNumberInvalidError:
             print(f' [{Fore.RED}!{Fore.RESET}] The phoneNumber was invalid!{Fore.RESET}')
-    else:
-        telegram_client = TelegramClient(f'sessions/Ac1', api_id, api_hash)
-        try:
-            telegram_client.start(phone_number)
-            print(f' [{Fore.GREEN}✅{Fore.RESET}] Your account added succesfully :D')
-            exit(0)
-        except PhoneNumberInvalidError:
-            print(f' [{Fore.RED}!{Fore.RESET}] The phoneNumber was invalid!{Fore.RESET}')
-elif command_line_args.add_number == None and command_line_args.run != None and command_line_args.target != None and command_line_args.mode != None:
-    if session_files == []:
-        print(f' [{Fore.RED}!{Fore.RESET}] Please {Fore.RED}add a acount{Fore.RESET} to reporting!')
+            return False
+        except Exception as e:
+            print(f' [{Fore.RED}!{Fore.RESET}] Error: {e}')
+            return False
+        finally:
+            if telegram_client.is_connected():
+                await telegram_client.disconnect()
+    
+    # Chạy async function
+    asyncio.run(add_account_async())
+    
+elif command_line_args.add_number is None and command_line_args.run is not None and command_line_args.target is not None and command_line_args.mode is not None:
+    if not session_files:
+        print(f' [{Fore.RED}!{Fore.RESET}] Please {Fore.RED}add an account{Fore.RESET} to reporting!')
         exit(0)
     else:
         report_count = int(command_line_args.run)
         target_channel = command_line_args.target
+        
         async def report_channel(telegram_client):
             async with telegram_client as client:
                 current_user = await client.get_entity('self')
@@ -79,48 +99,68 @@ elif command_line_args.add_number == None and command_line_args.run != None and 
                 try:
                     recent_messages = await client.get_messages(target_channel, limit=3)
                 except ValueError:
-                    print(f' [{Fore.RED}!{Fore.RESET}] The link of channel was invalid!'); exit(0)
+                    print(f' [{Fore.RED}!{Fore.RESET}] The link of channel was invalid!')
+                    return
+                except Exception as e:
+                    print(f' [{Fore.RED}!{Fore.RESET}] Error getting messages: {e}')
+                    return
+                    
                 message_ids = []
                 for message in recent_messages:
                     message_ids.append(message.id)
+                    
                 channel_exists = False
                 async for dialog in client.iter_dialogs():
                     if dialog.is_channel:
                         if dialog.entity.username == target_channel:
                             channel_exists = True
                             break
+                            
                 if not channel_exists:
-                    await client(JoinChannelRequest(target_channel))
-                    await asyncio.sleep(1)
+                    try:
+                        await client(JoinChannelRequest(target_channel))
+                        await asyncio.sleep(1)
+                    except Exception as e:
+                        print(f' [{Fore.RED}!{Fore.RESET}] Error joining channel: {e}')
+                        return
+                        
                 for report_iteration in range(report_count):
-                    # result = await client(functions.messages.ReportSpamRequest(peer=target_channel))
-                        # functions.account.ReportPeerRequest(peer=target_channel, reason=types.InputReportReasonPornography(), message='This channel sends offensive content'))
-                    # Updated for Telethon 1.40.0 - ReportRequest now uses 'option' parameter instead of 'reason'
-                    # The option parameter should initially be empty bytes, and Telegram will return available options
-                    report_message = f"This channel sends offensive content - {command_line_args.mode}"
-
-                    # Start with empty option bytes - Telegram will return available report options
-                    report_result = await client(functions.messages.ReportRequest(
-                        peer=target_channel,
-                        id=message_ids,
-                        option=b'',  # Initially empty as per API documentation
-                        message=report_message
-                    ))
-                    if report_result:
-                        print(f" [{Fore.GREEN}✅{Fore.RESET}] Reported :) Ac:{Fore.YELLOW}{current_user_name}{Fore.RESET} count:{Fore.LIGHTBLUE_EX}{report_iteration}{Fore.RESET}")
-                    else:
-                        print(f" [{Fore.RED}!{Fore.RESET}] Error :( Ac:{Fore.YELLOW}{current_user_name}{Fore.RESET}, count:{Fore.LIGHTBLUE_EX}{report_iteration}{Fore.RESET}")
+                    try:
+                        report_message = f"This channel sends offensive content - {command_line_args.mode}"
+                        report_result = await client(functions.messages.ReportRequest(
+                            peer=target_channel,
+                            id=message_ids,
+                            option=b'',
+                            message=report_message
+                        ))
+                        
+                        if report_result:
+                            print(f" [{Fore.GREEN}✅{Fore.RESET}] Reported :) Ac:{Fore.YELLOW}{current_user_name}{Fore.RESET} count:{Fore.LIGHTBLUE_EX}{report_iteration+1}{Fore.RESET}")
+                        else:
+                            print(f" [{Fore.RED}!{Fore.RESET}] Error :( Ac:{Fore.YELLOW}{current_user_name}{Fore.RESET}, count:{Fore.LIGHTBLUE_EX}{report_iteration+1}{Fore.RESET}")
+                    except Exception as e:
+                        print(f" [{Fore.RED}!{Fore.RESET}] Report failed Ac:{Fore.YELLOW}{current_user_name}{Fore.RESET}, count:{Fore.LIGHTBLUE_EX}{report_iteration+1}{Fore.RESET}, error: {e}")
+                    
+                    # Delay giữa các lần report để tránh bị chặn
+                    await asyncio.sleep(0.5)
+        
         async def run_all_accounts():
             reporting_tasks = []
             for account_number in range(1, len(session_files) + 1):
-                exec(
-                    f"reporting_tasks.append(report_channel(TelegramClient(f'sessions/Ac{account_number}', api_id, api_hash)))")
-            await asyncio.gather(*reporting_tasks)
+                client = TelegramClient(f'sessions/Ac{account_number}', api_id, api_hash)
+                reporting_tasks.append(report_channel(client))
+            
+            # Chạy tất cả tasks
+            await asyncio.gather(*reporting_tasks, return_exceptions=True)
+        
+        # Chạy event loop
         asyncio.run(run_all_accounts())
-elif command_line_args.add_number == None and command_line_args.run != None and (command_line_args.target == None or command_line_args.mode == None):
-    print(f" [{Fore.RED}!{Fore.RESET}] Please use this format{Fore.RED}~>{Fore.RESET} python3 {argv[0]} -r 10000 -t mmdChannel -m reportReseaon")
-elif command_line_args.add_number == None and command_line_args.run == None and command_line_args.target == None and command_line_args.mode == None:
-    print(f"""
+        
+elif command_line_args.add_number is None and command_line_args.run is not None and (command_line_args.target is None or command_line_args.mode is None):
+    print(f" [{Fore.RED}!{Fore.RESET}] Please use this format{Fore.RED}~>{Fore.RESET} python3 {argv[0]} -r 10000 -t mmdChannel -m reportReason")
+elif command_line_args.add_number is None and command_line_args.run is None and command_line_args.target is None and command_line_args.mode is None:
+    # Sửa raw string cho ASCII art
+    print(rf"""
     _____    _ __    t.me/{Fore.MAGENTA}Mr3rf1{Fore.RESET}    💀
    |_   _|__| |  _ \ ___ _ __   ___ _ __
      | |/ _ \ | |_) / _ \ '_ \ / _ \ '__|
